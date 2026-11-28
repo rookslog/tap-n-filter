@@ -52,8 +52,17 @@ public actor LibrarySessionFile: LibraryPersistence {
             guard current == baseline else { return .refused(.destinationChanged) }
             if let current {
                 outgoingSchema = Self.schema(of: data)
-                guard keepCopyBeforeRaise(current, outgoingSchema: outgoingSchema) else {
+                switch keepCopyBeforeRaise(current, outgoingSchema: outgoingSchema) {
+                case .notARaise:
+                    break
+                case .failed:
                     return .refused(.io("original bytes retained"))
+                case .kept:
+                    // Keeping the copy took time. If the library changed meanwhile, the raise would
+                    // replace bytes that were never copied, so refuse it; the kept copy stays.
+                    // A failed re-read also refuses, before anything is written.
+                    let stillOnDisk = try? read()
+                    guard stillOnDisk == current else { return .refused(.destinationChanged) }
                 }
             }
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -76,6 +85,16 @@ public actor LibrarySessionFile: LibraryPersistence {
 
 private enum LibraryCopyError: Error { case nameTaken }
 
+/// What keeping the copy before a write came to.
+private enum LibraryRaiseCopy {
+    /// The write does not raise the schema; nothing was copied.
+    case notARaise
+    /// The write raises the schema and the copy is in place (written now, or already kept).
+    case kept
+    /// The write raises the schema and the copy could not be kept.
+    case failed
+}
+
 private struct LibrarySchemaField: Decodable {
     let schema: Int
 }
@@ -87,30 +106,30 @@ extension LibrarySessionFile {
     }
 
     /// Keeps `current` (the bytes on disk) beside the library when the write raises its schema.
-    /// Returns false when a raise cannot keep its copy; the caller then refuses the write.
+    /// Returns `.failed` when a raise cannot keep its copy; the caller then refuses the write.
     ///
     /// When the schema on disk reads as an integer, the write is a raise if the outgoing schema is higher,
     /// or if the outgoing data has no integer schema. When the schema on disk does not read as an integer
     /// (whatever the outgoing data holds), the write is not a raise.
-    private func keepCopyBeforeRaise(_ current: Data, outgoingSchema: Int?) -> Bool {
+    private func keepCopyBeforeRaise(_ current: Data, outgoingSchema: Int?) -> LibraryRaiseCopy {
         if baselineSchema == nil {
             baselineSchema = Self.schema(of: current)
         }
         guard let oldSchema = baselineSchema else {
-            return true
+            return .notARaise
         }
         if let newSchema = outgoingSchema, newSchema <= oldSchema {
-            return true
+            return .notARaise
         }
         let copy = copyURL(keeping: current, schema: oldSchema)
         do {
             if try isKept(current, at: copy) {
-                return true
+                return .kept
             }
             try writeCopy(current, to: copy)
-            return true
+            return .kept
         } catch {
-            return false
+            return .failed
         }
     }
 

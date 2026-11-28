@@ -32,6 +32,12 @@ final class LibraryBackupTests: XCTestCase {
     func test_foreign_file_at_copy_name_is_not_overwritten() async throws {
         try await inTemporaryDirectory(LibraryBackupCases.foreignFileAtCopyNameIsNotOverwritten)
     }
+    func test_same_size_foreign_file_is_not_overwritten() async throws {
+        try await inTemporaryDirectory(LibraryBackupCases.sameSizeForeignFileIsNotOverwritten)
+    }
+    func test_copy_is_kept_before_the_replacement() async throws {
+        try await inTemporaryDirectory(LibraryBackupCases.copyIsKeptBeforeTheReplacement)
+    }
     func test_fall_then_rise_keeps_a_second_copy() async throws {
         try await inTemporaryDirectory(LibraryBackupCases.fallThenRiseKeepsASecondCopy)
     }

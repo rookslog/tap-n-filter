@@ -300,6 +300,48 @@ public enum LibraryBackupCases {
         try check(try others(besides: url) == [expected.lastPathComponent], "no other copy is written instead")
     }
 
+    /// A different file of exactly the kept file's length holds the copy's name: a size match is not taken
+    /// for a match, the file is not overwritten, and the raise is refused.
+    public static func sameSizeForeignFileIsNotOverwritten(_ directory: URL) async throws {
+        let url = directory.appendingPathComponent("library.json")
+        try await writeLowerLibrary(url)
+        let before = try Data(contentsOf: url)
+        let oldSchema = try schema(before)
+        let expected = copyURL(for: url, keeping: before, schema: oldSchema)
+        let foreign = Data(repeating: 0x20, count: before.count)
+        try check(foreign.count == before.count && foreign != before, "precondition: foreign file has the same length, other bytes")
+        try foreign.write(to: expected)
+        let (session, edit) = try await stageRaise(url)
+        let commit = try await session.checkpointEdit(edit.handle, expectedGeneration: edit.generation)
+        try check(try Data(contentsOf: expected) == foreign, "a same-length file at the copy's name is not overwritten")
+        try check(refused(commit.outcome) && (try Data(contentsOf: url)) == before,
+                  "with no copy kept, the raise is refused and the library is unchanged")
+        try check(try others(besides: url) == [expected.lastPathComponent], "no other copy is written instead")
+    }
+
+    /// The copy is kept before the library is replaced. The library file is marked immutable while its
+    /// folder stays writable, so keeping the copy can succeed and the replacement after it cannot.
+    /// If the copy were made after the replacement, or only once it succeeded, no copy would be present.
+    public static func copyIsKeptBeforeTheReplacement(_ directory: URL) async throws {
+        let url = directory.appendingPathComponent("library.json")
+        try await writeLowerLibrary(url)
+        let before = try Data(contentsOf: url)
+        let oldSchema = try schema(before)
+        let expected = copyURL(for: url, keeping: before, schema: oldSchema)
+        let (session, edit) = try await stageRaise(url)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: url.path)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: url.path) }
+        let marked = try FileManager.default.attributesOfItem(atPath: url.path)[.immutable] as? Bool
+        try check(marked == true, "precondition: the library file is marked immutable")
+        let commit = try await session.checkpointEdit(edit.handle, expectedGeneration: edit.generation)
+        let unresolved: Bool
+        if case .unresolved = commit.outcome { unresolved = true } else { unresolved = false }
+        try check(refused(commit.outcome) || unresolved, "a replacement that cannot happen is refused or unresolved, as the store reports it")
+        try check(try Data(contentsOf: url) == before, "the library is unchanged")
+        try check(try others(besides: url) == [expected.lastPathComponent], "the copy was kept before the replacement was tried")
+        try check(try Data(contentsOf: expected) == before, "the copy is byte-identical to the file as it was")
+    }
+
     /// The same bytes are already kept under the copy's name: the copy is not rewritten and the raise proceeds.
     public static func identicalCopyAlreadyKeptIsReused(_ directory: URL) async throws {
         let url = directory.appendingPathComponent("library.json")
