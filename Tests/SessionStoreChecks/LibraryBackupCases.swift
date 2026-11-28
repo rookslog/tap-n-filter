@@ -61,7 +61,7 @@ public enum LibraryBackupCases {
     }
 
     /// Opens the library from disk in a fresh session and stages, without saving, an edit whose save
-    /// needs a higher schema (a gain part driven by a new slider through a mapping).
+    /// needs a higher schema (two gain parts driven by a slider through mappings).
     static func stageRaise(_ url: URL) async throws -> (SoundLibrarySession, LibraryEditSnapshot) {
         let session = try await SoundLibrarySession(persistence: store(url), limits: limits)
         let state = try await session.snapshot()
@@ -74,12 +74,21 @@ public enum LibraryBackupCases {
         func apply(_ command: LibraryEditCommand) async throws {
             edit = try await session.edit(edit.handle, expectedGeneration: edit.generation, command: command)
         }
-        try await apply(.addPart(type: "gain", at: 0))
-        let gain = edit.parts[0].id, amount = UUID()
-        try await apply(.mapping(path: [], .settingBase(part: gain, parameter: "gainDb", normalized: 0.5)))
-        try await apply(.mapping(path: [], .create(.slider(id: amount, title: "Amount", initial: 0.5, waypoints: [0, 0.5, 1]))))
-        try await apply(.mapping(path: [], .connect(id: UUID(), source: LibraryMappingSource(amount),
-                                                    target: .setting(part: gain, parameter: "gainDb"))))
+        // The opening steps of MappingOwnerChecks, which reach schema 6. The first connection to a
+        // setting must come from a choice or carry a selector (MappingCommands' default branch), so the
+        // slider is connected through `connectOptions` with a choice as selector before a plain connect.
+        func map(_ command: LibraryMappingCommand) async throws { try await apply(.mapping(path: [], command)) }
+        try await apply(.addPart(type: "gain", at: 0)); try await apply(.addPart(type: "gain", at: 1))
+        let gainA = edit.parts[0].id, gainB = edit.parts[1].id
+        try await map(.settingBase(part: gainA, parameter: "gainDb", normalized: 0.5))
+        try await map(.settingBase(part: gainB, parameter: "gainDb", normalized: 0.5))
+        let amount = UUID(), awning = UUID(), off = UUID(), on = UUID()
+        try await map(.create(.slider(id: amount, title: "Amount", initial: 0.5, waypoints: [0, 0.5, 1])))
+        try await map(.create(.choice(id: awning, title: "Awning", options: [LibraryOption(id: off, title: "Off", position: 0),
+                                                                             LibraryOption(id: on, title: "On", position: 1)], initial: off)))
+        try await map(.connectOptions(id: UUID(), source: LibraryMappingSource(amount),
+                                      target: .setting(part: gainA, parameter: "gainDb"), selector: awning))
+        try await map(.connect(id: UUID(), source: LibraryMappingSource(amount), target: .setting(part: gainB, parameter: "gainDb")))
         return (session, edit)
     }
 
