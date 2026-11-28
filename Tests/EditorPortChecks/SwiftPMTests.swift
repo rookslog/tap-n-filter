@@ -9,12 +9,14 @@ final class EditorPortChecksTests: XCTestCase {
         try await EditorPortChecks.run(directory, group: "ack")
     }
 
-    func test_port_ack_publication() async throws {
-        throw XCTSkip("Expects the published generation to equal the query version; since live slider parameters were separated from document updates, an editor read fences first, so the published generation can trail by one. Expectation to be restated.")
+    // TODO: restore; tracked in https://github.com/rookslog/tap-n-filter/pull/56
+    @MainActor func test_port_ack_publication() async throws {
+        XCTExpectFailure("Expects the published generation to equal the query version; since live slider parameters were separated from document updates, an editor read fences first, so the published generation can trail by one. Expectation to be restated.")
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("tnf-port-ack-publication-" + UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        try await EditorPortChecks.run(directory, group: "ack-publication")
+        // Record the group's error inside the expected-failure scope instead of throwing it out of the test.
+        do { try await EditorPortChecks.run(directory, group: "ack-publication") } catch { XCTFail(String(describing: error)) }
     }
 
     func test_port_ack_held() async throws {
@@ -80,12 +82,17 @@ final class EditorPortChecksTests: XCTestCase {
         try await EditorPortChecks.run(directory, group: "axes")
     }
 
-    func test_port_commands() async throws {
-        throw XCTSkip("Use Library Name does not await the editor refresh as Rename does; under review as a possible product fix.")
+    // TODO: restore; tracked in https://github.com/rookslog/tap-n-filter/pull/56
+    // Not strict: the failing check races the menu refresh against an editor read, so it can pass.
+    @MainActor func test_port_commands() async throws {
+        let options = XCTExpectedFailure.Options()
+        options.isStrict = false
+        XCTExpectFailure("Use Library Name does not await the editor refresh as Rename does; under review as a possible product fix.", options: options)
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("tnf-port-commands-" + UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        try await EditorPortChecks.run(directory, group: "commands")
+        // Record the group's error inside the expected-failure scope instead of throwing it out of the test.
+        do { try await EditorPortChecks.run(directory, group: "commands") } catch { XCTFail(String(describing: error)) }
     }
 
     func test_port_lifecycle() async throws {
@@ -102,12 +109,14 @@ final class EditorPortChecksTests: XCTestCase {
         try await EditorPortChecks.run(directory, group: "late")
     }
 
-    func test_port_late_acknowledgement() async throws {
-        throw XCTSkip("Expects a superseded refresh to leave the published state untouched; an editor read now publishes on completion. Expectation to be restated.")
+    // TODO: restore; tracked in https://github.com/rookslog/tap-n-filter/pull/56
+    @MainActor func test_port_late_acknowledgement() async throws {
+        XCTExpectFailure("Expects a superseded refresh to leave the published state untouched; an editor read now publishes on completion. Expectation to be restated.")
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("tnf-port-late-acknowledgement-" + UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        try await EditorPortChecks.run(directory, group: "late-acknowledgement")
+        // Record the group's error inside the expected-failure scope instead of throwing it out of the test.
+        do { try await EditorPortChecks.run(directory, group: "late-acknowledgement") } catch { XCTFail(String(describing: error)) }
     }
 
     func test_port_late_product_caller() async throws {
