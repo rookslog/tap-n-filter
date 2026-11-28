@@ -81,7 +81,7 @@ actor AckEditReadGate {
     let delivered = try await consume.value
     try check(delivered == 1 && c.scalar(address) == 1 && c.edit?.generation == 0, "ACK held old read and coalesced rapid consumes return latest generation-zero listening")
     let oldToken = c.adapter.token!
-    try await c.select(.definition(app.snapshot!.definitions.first { $0.origin == "custom" }!.id))
+    try await c.select(.definition(app.presentation!.definitions.first { $0.origin == "custom" }!.id))
     do { try c.validateCallback(oldToken); throw Failure(message: "old UI callback accepted") }
     catch is Failure { throw Failure(message: "old UI callback accepted") }
     catch { try check(c.binding == nil, "ACK stale callback refuses without updating new target") }
@@ -104,9 +104,9 @@ actor AckEditReadGate {
     let older = Task { await app.coordinator.refresh() }; _ = await reads.wait()
     _ = try await app.coordinator.submitMove(address, expected: binding, to: .scalar(1)).value
     await app.coordinator.refresh()
-    let (current, version) = try await app.coordinator.editorQuery { try await $0.snapshot() }
-    try check(app.snapshot == current && app.snapshotGeneration == version, "ACK accepted publication exposes actual current generation/state")
+    let (current, version) = try await app.coordinator.editorQuery { try await $0.menuState() }
+    try check(app.presentation == current && app.presentationGeneration == version, "ACK accepted publication exposes actual current generation/state")
     await reads.release(); await older.value
-    try check(app.snapshot == current && app.snapshotGeneration == version, "ACK superseded earlier read cannot relabel delivered generation/state")
+    try check(app.presentation == current && app.presentationGeneration == version, "ACK superseded earlier read cannot relabel delivered generation/state")
     app.cancelPendingSave(); app.beginDrain(); _ = await app.finishDrain(.discard); app.close()
 }
