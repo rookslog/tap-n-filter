@@ -54,7 +54,7 @@ final class LibraryAppSession {
             _ = await gestureSave?.value
             _ = await failureSave?.value
             await coordinator.quiescent()
-            if followUps == 0 && debounce == nil && !editor.hasPendingDisplay { return }
+            if followUps == 0 && !editor.hasPendingDisplay { return }
             await Task.yield()
         }
     }
