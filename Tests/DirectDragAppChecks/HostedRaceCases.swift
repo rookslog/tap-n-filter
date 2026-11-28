@@ -155,11 +155,13 @@ private actor HostedHeldReads {
     var actions: [EverydayMenuAction] = []
     let reads = HostedHeldReads(), delay = HostedGate()
     var port: HostedPort!
-    init() async throws {
+    /// `seed` runs on the seed owner after Everyday is put on Safari and before the checkpoint.
+    init(seed seedOwner: ((SoundLibrarySession, [LibraryDefinitionSummary]) async throws -> Void)? = nil) async throws {
         let limits = try LibraryAppSession.normalLimits(), seed = HostedPort()
         guard case .fresh(let opened) = await SoundLibrarySession.open(persistence: seed, limits: limits, builtins: .quickMenu) else { throw HostedError.setup("seed") }
         let defs = try await opened.snapshot().definitions
         _ = try await opened.select(defs.first { $0.name == "Everyday" }!.id, on: "com.apple.Safari")
+        try await seedOwner?(opened, defs)
         _ = try await opened.checkpoint()
         port = HostedPort(await seed.bytes)
         app = LibraryAppSession(changed: { [weak self] in self?.refresh() }, read: { [reads] in try await reads.read($0) },
@@ -211,7 +213,7 @@ struct PR39HostedRaceCases {
         func wants(_ name: String) -> Bool {
             selected == "all" || selected == name || (selected == "R15" && name.hasPrefix("R15"))
                 || (selected == "R26" && name.hasPrefix("R26")) || (selected == "P1" && name.hasPrefix("P1"))
-                || (selected == "Q" && name.hasPrefix("Q-"))
+                || (selected == "Q" && name.hasPrefix("Q-")) || (selected == "E" && name.hasPrefix("E-"))
         }
         if wants("R15-A") { try await r15HeldTrigger() }
         if wants("R15-B") { try await r15SplitSample() }
@@ -226,6 +228,7 @@ struct PR39HostedRaceCases {
         if wants("Q-held-shutdown") { try await quitWhileLaneStopping() }
         if wants("Q-B-T1-restart-without-quit") { try await restartWithoutQuit() }
         if wants("Q-B-A2-off-withdraws-restart") { try await offWithdrawsRestart() }
+        for act in HostedEditorAct.allCases where wants("E-\(act.rawValue)") { try await editorEditDuringDrag(act) }
         if failures > 0 { throw HostedError.setup("\(failures) hosted race assertions") }
     }
 
@@ -699,5 +702,230 @@ extension PR39HostedRaceCases {
         check(completion == "idle" && trace.outputStarts["test.A"] == 1 && trace.captureStarts["test.A"] == 1,
             "Q-B-A2-off-withdraws-restart OFF during the held stop leaves A idle with no new start: aStopCompletion=\(completion) bStopCompletion=\(trace.stopCompletions[rig.b] ?? "missing") \(rig.counts)")
         await rig.controller.shutdown()
+    }
+}
+
+// MARK: - Editor edits while a menu slider drag is held (A-SEM)
+
+/// An editor command sent through `TNFEditorCommands` while a menu slider drag is held.
+/// `retires`: the command changes which control or option a card position means, so it is a real barrier (A-SEM),
+/// as opening an edit already is, and the held drag's later samples are refused. The others change a value or
+/// an existing mapping's curve; they are not barriers (A-K0) and the same drag continues.
+fileprivate enum HostedEditorAct: String, CaseIterable {
+    case create, connect, removeBinding, removeControl, differentForOptions, sameForAll, makeLocal
+    case addPart, removePart, reorderParts, applyOption, undo, redo, discard
+    case moveControl, setPhysical, gesture, lane, point, stretch, useLibraryMove
+    var retires: Bool {
+        switch self {
+        case .moveControl, .setPhysical, .gesture, .lane, .point, .stretch, .useLibraryMove: return false
+        default: return true
+        }
+    }
+}
+/// The first admission receipt of each menu action (`LibraryAppSession.admissionDecided`); a later `.failed` is the apply.
+@MainActor private final class HostedReceipts { var outcomes: [LibraryAppSession.AdmissionOutcome] = [] }
+
+extension PR39HostedRaceCases {
+    // Requirement (retiring acts): while a menu slider drag is held, an editor edit that changes which control or
+    //   option a card position means retires that drag. Its next samples are refused at admission, so none is applied
+    //   through the edited mapping, and none of them is saved.
+    // Requirement (ordinary acts): an editor value change, an editor gesture begin/end, a curve edit on an existing
+    //   mapping, or a Use-mode editor move of another control does not retire the held drag; it continues and saves.
+    @MainActor fileprivate static func editorEditDuringDrag(_ act: HostedEditorAct) async throws {
+        let name = "E-\(act.rawValue)"
+        let f: HostedMenuFixture
+        do { f = try await HostedMenuFixture(seed: act == .makeLocal ? linkedEverydaySeed : nil) }
+        catch { check(false, "\(name) INVALID fixture: \(error)"); return }
+        do { try await editorEditDuringDrag(act, name: name, f) }
+        catch { check(false, "\(name) INVALID threw outside the editor command: \(error)") }
+        await f.close()
+    }
+
+    /// The Safari use becomes a custom sound whose one piece is a reference to Everyday, so `.makeLocal` has a site.
+    private static func linkedEverydaySeed(_ owner: SoundLibrarySession, _ definitions: [LibraryDefinitionSummary]) async throws {
+        guard let everyday = definitions.first(where: { $0.name == "Everyday" }) else { throw HostedError.setup("Everyday") }
+        _ = try await owner.createLinkedBlock(name: "Linked Everyday",
+            children: [LibraryReference(definition: everyday.id, revision: everyday.revision)], on: "com.apple.Safari")
+    }
+
+    @MainActor private static func editorEditDuringDrag(_ act: HostedEditorAct, name: String, _ f: HostedMenuFixture) async throws {
+        func all(_ card: MenuSoundCard) -> [MenuSoundControl] { card.controls + card.optionTabs.flatMap(\.controls) }
+        func isSlider(_ control: MenuSoundControl) -> Bool { if case .slider = control.face { return true }; return false }
+        func invalid(_ why: String) { check(false, "\(name) INVALID setup: \(why)") }
+
+        // Controls are read once from the card shown before any edit.
+        guard let opening = f.app.menuData?.assignments.first, let binding = opening.binding else { invalid("no Safari card"); return }
+        let dragged = act == .makeLocal ? all(opening).first(where: isSlider) : all(opening).first(where: { $0.title == "Softer" })
+        let volume = all(opening).first { $0.title == "Volume" }
+        let choice = opening.controls.first { if case .choice = $0.face { return true }; return false }
+        guard let dragged else { invalid("no slider to drag on the card"); return }
+
+        let commands = TNFEditorCommands(app: f.app)
+        try await commands.select(.use(binding)); await f.app.editor.displaySettled()
+        try await commands.refresh(); await f.app.editor.displaySettled()
+        if act != .useLibraryMove { try commands.startEditing() }
+
+        func mapEdit(_ command: LibraryMappingCommand, path: [UUID] = []) async throws { try await commands.mapping(command, path: path) }
+        func insertableKind() -> String? {
+            commands.edit?.kinds.first(where: { $0.type == "gain" && $0.canInsert })?.type ?? commands.edit?.kinds.first(where: \.canInsert)?.type
+        }
+        func addNewPart() async throws -> UUID? {
+            guard let type = insertableKind() else { return nil }
+            let before = Set(commands.edit?.parts.map(\.id) ?? [])
+            try await commands.command(.addPart(type: type, at: 0))
+            return commands.edit?.parts.map(\.id).first { !before.contains($0) }
+        }
+        let extra = UUID(), link = UUID()
+        func createExtra() async throws { try await mapEdit(.create(.slider(id: extra, title: "Extra", initial: 0.5, waypoints: [0, 0.5, 1]))) }
+        func connectExtra() async throws {
+            guard let volume else { throw HostedError.setup("no Volume control") }
+            try await mapEdit(.connect(id: link, source: LibraryMappingSource(extra), target: .control(site: nil, control: volume.id, axis: .value)))
+        }
+
+        // Setup edits finish before the menu reopens and the drag begins, so a setup edit that is itself a barrier
+        // retires nothing under test.
+        var part: UUID?, site: UUID?, curve: LibraryMappingSummary?
+        do {
+            switch act {
+            case .connect, .removeControl: try await createExtra()
+            case .removeBinding: try await createExtra(); try await connectExtra()
+            case .sameForAll:
+                guard let choice else { invalid("no choice control"); return }
+                try await mapEdit(.differentForOptions(source: dragged.id, selector: choice.id))
+            case .removePart, .undo, .discard:
+                part = try await addNewPart()
+                guard part != nil else { invalid("no insertable part kind"); return }
+            case .redo:
+                part = try await addNewPart()
+                guard part != nil else { invalid("no insertable part kind"); return }
+                try await commands.history(redo: false)
+            case .makeLocal:
+                site = commands.edit?.pieces.lazy.compactMap { piece -> UUID? in
+                    if case .reference(let value, _, _) = piece { return value }; return nil
+                }.first
+                guard site != nil else { invalid("linked sound has no reference piece"); return }
+            case .lane, .point, .stretch:
+                // The first connect promotes Everyday's mappings to bindings, which gives the dragged slider a curve to edit.
+                try await createExtra(); try await connectExtra(); try await commands.refresh()
+                curve = commands.projection?.mappings.bindings.first { $0.source.control == dragged.id && $0.selector == nil && $0.lane != nil }
+                guard curve != nil else { invalid("no curve from the dragged slider after promotion"); return }
+            default: break
+            }
+        } catch { invalid("setup edit threw: \(error)"); return }
+
+        await f.app.editor.displaySettled()
+        await f.app.menuOpened().value
+        guard let card = f.app.menuData?.assignments.first, let control = all(card).first(where: { $0.address == dragged.address }) else {
+            invalid("card or dragged control missing after setup"); return
+        }
+        let receipts = HostedReceipts()
+        f.app.admissionDecided = { [receipts] _, outcome in receipts.outcomes.append(outcome) }
+        let token = try f.begin()
+        func sample(_ value: Double) async -> (result: String, receipt: LibraryAppSession.AdmissionOutcome?) {
+            receipts.outcomes = []
+            let result = await f.move(value, token: token, card: card, control: control)
+            return (result, receipts.outcomes.first)
+        }
+        func refused(_ s: (result: String, receipt: LibraryAppSession.AdmissionOutcome?)) -> Bool { s.receipt == .superseded && s.result == "superseded" }
+        func applied(_ s: (result: String, receipt: LibraryAppSession.AdmissionOutcome?)) -> Bool {
+            s.receipt == .admitted && s.result != "superseded" && s.result != "failure"
+        }
+        let first = await sample(0.3), second = await sample(0.4)
+        guard applied(first), applied(second) else {
+            invalid("pre-edit drag samples were not applied: \(first) \(second)"); f.end(); _ = await f.app.gestureSave?.value; return
+        }
+
+        // The editor command under test, through the real editor entry.
+        var libraryMoveReceipt: LibraryAppSession.AdmissionOutcome?
+        let outcome: String
+        do {
+            switch act {
+            case .create: try await mapEdit(.create(.slider(id: UUID(), title: "Extra", initial: 0.5, waypoints: [0, 0.5, 1])))
+            case .connect: try await connectExtra()
+            case .removeBinding: try await mapEdit(.removeBinding(link))
+            case .removeControl: try await mapEdit(.removeControl(extra))
+            case .differentForOptions:
+                guard let choice else { throw HostedError.setup("no choice control") }
+                try await mapEdit(.differentForOptions(source: dragged.id, selector: choice.id))
+            case .sameForAll:
+                // Preview after the last pre-edit sample and apply at once: the preview is bound to the editor's sequence.
+                try await commands.previewSameForAll(path: [], source: dragged.id)
+                try await commands.applySameForAll()
+            case .makeLocal:
+                guard let site else { throw HostedError.setup("no site") }
+                try await mapEdit(.makeLocal(path: [site]))
+            case .addPart:
+                guard let type = insertableKind() else { throw HostedError.setup("no insertable part kind") }
+                try await commands.command(.addPart(type: type, at: 0))
+            case .removePart:
+                guard let part else { throw HostedError.setup("no part") }
+                try await commands.command(.removePart(part))
+            case .reorderParts:
+                let ids = commands.edit?.parts.map(\.id) ?? []
+                guard ids.count >= 2 else { throw HostedError.setup("fewer than two parts") }
+                try await commands.command(.reorderParts(Array(ids.reversed())))
+            case .applyOption:
+                guard let choice, case .choice(let options) = choice.face else { throw HostedError.setup("no choice control") }
+                try await commands.previewOption(choice.address, mutation: .add(id: UUID(), title: "Extra option", at: options.count))
+                try await commands.applyOption()
+            case .undo: try await commands.history(redo: false)
+            case .redo: try await commands.history(redo: true)
+            case .discard: try await commands.discard()
+            case .moveControl:
+                guard let volume else { throw HostedError.setup("no Volume control") }
+                try await commands.move(volume.address, to: 0.3)
+            case .setPhysical:
+                guard let target = commands.edit?.parts.lazy.compactMap({ part -> (UUID, LibraryEditSetting)? in
+                    part.settings.first { !$0.specification.discrete }.map { (part.id, $0) }
+                }).first else { throw HostedError.setup("no continuous setting") }
+                let value = try target.1.specification.physical(0.5)
+                try await commands.consume(commands.admitPhysical(part: target.0, parameter: target.1.parameter, value: value))
+            case .gesture:
+                guard let volume else { throw HostedError.setup("no Volume control") }
+                try commands.beginPositionGesture(volume.address)
+                try await commands.move(volume.address, to: 0.3)
+                try await commands.endPositionGesture()
+            case .lane:
+                guard let curve, let lane = curve.lane else { throw HostedError.setup("no curve") }
+                let flipped = try LibraryMappingLane(points: lane.points.map { LibraryLanePoint($0.position, 1 - $0.value) },
+                    stretches: try lane.stretches().map(\.kind))
+                try await mapEdit(.lane(binding: curve.id, option: nil, lane: flipped), path: curve.path)
+            case .point:
+                guard let curve, let last = curve.lane?.points.last else { throw HostedError.setup("no curve point") }
+                try await mapEdit(.point(binding: curve.id, option: nil, position: last.position, value: last.value > 0.5 ? 0.25 : 0.75), path: curve.path)
+            case .stretch:
+                guard let curve, let lane = curve.lane, let kind = try lane.stretches().first?.kind else { throw HostedError.setup("no stretch") }
+                try await mapEdit(.stretch(binding: curve.id, option: nil, index: 0, shape: kind == .curve ? .straight : .curve, jump: 0), path: curve.path)
+            case .useLibraryMove:
+                // Not editing: the editor sends `.libraryMove`, a move with no card (card nil).
+                guard let volume else { throw HostedError.setup("no Volume control") }
+                receipts.outcomes = []
+                try await commands.move(volume.address, to: 0.3)
+                libraryMoveReceipt = receipts.outcomes.first
+            }
+            outcome = "applied"
+        } catch let failure as TNFEditorActionFailure {
+            outcome = "refused by the model: \(failure.underlying)"
+        } catch { outcome = "not run: \(error)" }
+        guard outcome == "applied" else {
+            check(false, "\(name) INVALID the editor command did not apply (\(outcome))")
+            f.end(); _ = await f.app.gestureSave?.value; return
+        }
+
+        let third = await sample(0.6), fourth = await sample(0.8)
+        f.end(); _ = await f.app.gestureSave?.value
+        let saved = try await f.finish().uses.first { $0.id == binding.use }?.positions[dragged.id]
+        let values = "pre=\(first),\(second) post=\(third),\(fourth) libraryMove=\(String(describing: libraryMoveReceipt)) saved=\(String(describing: saved))"
+        if act.retires {
+            check(refused(third) && refused(fourth), "\(name) the editor edit retires the held drag; later samples are refused at admission: \(values)")
+            // A child control's position is not keyed by its bare id in the snapshot; the admission check carries makeLocal.
+            if act != .makeLocal {
+                check(saved != .scalar(0.6) && saved != .scalar(0.8), "\(name) reopen holds no sample sent after the edit: \(values)")
+            }
+        } else {
+            check(applied(third) && applied(fourth) && (act != .useLibraryMove || libraryMoveReceipt == .admitted),
+                "\(name) the same drag continues after a value change: \(values)")
+            check(saved == .scalar(0.8), "\(name) reopen shows the drag's last sample 0.8: \(values)")
+        }
     }
 }
