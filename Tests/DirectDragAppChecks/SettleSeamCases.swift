@@ -25,8 +25,8 @@ private actor SettlePort: LibraryPersistence {
 private final class SettleCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
-    func bump() { lock.lock(); count += 1; lock.unlock() }
-    var value: Int { lock.lock(); defer { lock.unlock() }; return count }
+    func bump() { lock.withLock { count += 1 } }
+    var value: Int { lock.withLock { count } }
 }
 
 /// The debounced save's delay. `held`: the delay waits until `open()`; otherwise it ends the save at once
@@ -36,11 +36,11 @@ private final class SettleGate: @unchecked Sendable {
     private var opened: Bool
     private var entries = 0
     init(held: Bool) { opened = !held }
-    func open() { lock.lock(); opened = true; lock.unlock() }
-    var entered: Int { lock.lock(); defer { lock.unlock() }; return entries }
-    private var isOpen: Bool { lock.lock(); defer { lock.unlock() }; return opened }
+    func open() { lock.withLock { opened = true } }
+    var entered: Int { lock.withLock { entries } }
+    private var isOpen: Bool { lock.withLock { opened } }
     func pass(held: Bool) async throws {
-        lock.lock(); entries += 1; lock.unlock()
+        lock.withLock { entries += 1 }
         guard held else { throw CancellationError() }
         while !isOpen { try await Task.sleep(for: .milliseconds(5)) }
     }
@@ -155,7 +155,7 @@ enum SettleSeamCases {
         let completed = SettleCounter()
         f.app.perfMutationCompleted = { _ in completed.bump() }
         f.app.send(try f.choiceMove())
-        guard await waitUntil({ completed.value == 1 && f.gate.entered >= 1 }) else {
+        guard await waitUntil(.seconds(5), { completed.value == 1 && f.gate.entered >= 1 }) else {
             throw SettleMark(description: "setup: the click did not complete and schedule a save (completed=\(completed.value) delays=\(f.gate.entered))")
         }
         f.app.perfMutationCompleted = nil
