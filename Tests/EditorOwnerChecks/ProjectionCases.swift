@@ -1,5 +1,9 @@
 import Foundation
 import SoundModel
+#if SWIFT_PACKAGE
+@testable import tap_n_filter
+@testable import EditorCheckSupport
+#endif
 
 @MainActor func ownerProjectionCases(_ root:URL) async throws {
     let f=try await Fixture(root),slider=id(810)

@@ -1,0 +1,179 @@
+import Foundation
+import XCTest
+
+final class EditorPortChecksTests: XCTestCase {
+    func test_port_ack() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-ack-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "ack")
+    }
+
+    func test_port_ack_publication() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-ack-publication-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "ack-publication")
+    }
+
+    func test_port_ack_held() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-ack-held-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "ack-held")
+    }
+
+    func test_port_listening_durability() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-listening-durability-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "listening-durability")
+    }
+
+    func test_port_source_corrections() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-source-corrections-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "source-corrections")
+    }
+
+    func test_port_principles() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-principles-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "principles")
+    }
+
+    func test_port_durability_owner() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-durability-owner-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "durability-owner")
+    }
+
+    func test_port_slow_gesture_read() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-slow-gesture-read-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "slow-gesture-read")
+    }
+
+    func test_port_durability() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-durability-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "durability")
+    }
+
+    func test_port_terminal() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-terminal-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "terminal")
+    }
+
+    func test_port_axes() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-axes-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "axes")
+    }
+
+    func test_port_commands() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-commands-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "commands")
+    }
+
+    func test_port_lifecycle() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-lifecycle-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "lifecycle")
+    }
+
+    func test_port_late() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-late-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "late")
+    }
+
+    func test_port_late_acknowledgement() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-late-acknowledgement-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "late-acknowledgement")
+    }
+
+    func test_port_late_product_caller() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-late-product-caller-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "late-product-caller")
+    }
+
+    func test_port_gestures() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-gestures-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "gestures")
+    }
+
+    func test_port_lifetime() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-lifetime-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "lifetime")
+    }
+
+    func test_port_autosave_timing() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-autosave-timing-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "autosave-timing")
+    }
+
+    func test_port_autosave_gesture() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-autosave-gesture-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "autosave-gesture")
+    }
+
+    func test_port_autosave_issued() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-autosave-issued-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "autosave-issued")
+    }
+
+    func test_port_autosave_cancel() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-autosave-cancel-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "autosave-cancel")
+    }
+
+    func test_port_autosave_new() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-autosave-new-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "autosave-new")
+    }
+
+    func test_port_timer() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-timer-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "timer")
+    }
+
+    func test_port_done_boundary() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tnf-port-done-boundary-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await EditorPortChecks.run(directory, group: "done-boundary")
+    }
+}

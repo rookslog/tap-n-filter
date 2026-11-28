@@ -1,6 +1,10 @@
 import Foundation
 import SoundModel
 import SessionStore
+#if SWIFT_PACKAGE
+@testable import tap_n_filter
+@testable import EditorCheckSupport
+#endif
 
 @MainActor func sourceCorrectionCases(_ root: URL) async throws {
     let bundle = "test.player"

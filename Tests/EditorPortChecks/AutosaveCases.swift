@@ -1,6 +1,10 @@
 import Foundation
 import SoundModel
 import SessionStore
+#if SWIFT_PACKAGE
+@testable import tap_n_filter
+@testable import EditorCheckSupport
+#endif
 
 @MainActor func autosaveSetup(_ root: URL, delay: (@Sendable () async throws -> Void)? = nil) async throws -> (Fixture, OwnerControlledStore, LibraryAppSession, TNFEditorCommands, LibraryBinding, LibraryBinding) {
     let f = try await Fixture(root); _ = try await f.publish()
