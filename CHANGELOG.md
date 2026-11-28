@@ -11,10 +11,32 @@ Build history before the first release is recorded per phase under
 
 Work toward v0.1.0.
 
+### Added
+
+- Before a save that raises a library's saved format, the file as it was
+  is kept beside it as `<name>.schema<old>-<8 hash characters>.json`, so
+  an older build still has a library it can open. If that copy cannot be
+  kept, the save does not happen and the library is unchanged. A change
+  an older build cannot read that leaves the format number unchanged
+  keeps no copy.
+
 ### Changed
 
 - A release tag is admitted only when the required "Build and test" check
   has passed on the tagged commit; the release workflow waits for it.
+
+### Fixed
+
+- In the Quick Menu, a choice click or an app's sound finishing its start
+  no longer ends a slider drag in progress.
+- Switching a sound off after it failed to start clears the failure, so
+  the next on starts it, and an on is no longer lost when a save starts
+  at the same moment.
+- EQ band frequency and width are read from the audio unit itself, which
+  removes an occasional read of a band's default instead of its value.
+- A problem shown in the menu clears once it no longer holds.
+- Quitting after the app failed to start no longer asks about unsaved
+  changes.
 
 ## [0.1.0-alpha.2] - 2026-11-13
 
