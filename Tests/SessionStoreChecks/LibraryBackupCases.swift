@@ -30,10 +30,11 @@ public enum LibraryBackupCases {
               let value = object["schema"] as? Int else { throw CheckFailure.failed("library bytes carry no integer schema") }
         return value
     }
-    /// Names of every visible entry in the library's folder other than the library itself, sorted.
+    /// Names of every entry in the library's folder other than the library itself, hidden ones included,
+    /// sorted. A leaked temporary file beside the library therefore fails the case that made it.
     static func others(besides library: URL) throws -> [String] {
         try FileManager.default.contentsOfDirectory(at: library.deletingLastPathComponent(),
-            includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+            includingPropertiesForKeys: nil, options: [])
             .map(\.lastPathComponent).filter { $0 != library.lastPathComponent }.sorted()
     }
     static func modified(_ url: URL) throws -> Date? {
@@ -74,14 +75,25 @@ public enum LibraryBackupCases {
         func apply(_ command: LibraryEditCommand) async throws {
             edit = try await session.edit(edit.handle, expectedGeneration: edit.generation, command: command)
         }
-        // The opening steps of MappingOwnerChecks, which reach schema 6. The first connection to a
-        // setting must come from a choice or carry a selector (MappingCommands' default branch), so the
-        // slider is connected through `connectOptions` with a choice as selector before a plain connect.
-        func map(_ command: LibraryMappingCommand) async throws { try await apply(.mapping(path: [], command)) }
+        // The opening steps of MappingOwnerChecks, which reach schema 6. The gain parts and their base
+        // settings do not raise on their own; `addMappings` adds the steps that do.
         try await apply(.addPart(type: "gain", at: 0)); try await apply(.addPart(type: "gain", at: 1))
         let gainA = edit.parts[0].id, gainB = edit.parts[1].id
-        try await map(.settingBase(part: gainA, parameter: "gainDb", normalized: 0.5))
-        try await map(.settingBase(part: gainB, parameter: "gainDb", normalized: 0.5))
+        try await apply(.mapping(path: [], .settingBase(part: gainA, parameter: "gainDb", normalized: 0.5)))
+        try await apply(.mapping(path: [], .settingBase(part: gainB, parameter: "gainDb", normalized: 0.5)))
+        return (session, try await addMappings(session, edit))
+    }
+
+    /// The four mapping steps, in one place so the fall-then-rise case can undo exactly these and add them
+    /// again. The first connection to a setting must come from a choice or carry a selector
+    /// (MappingCommands' default branch), so the slider is connected through `connectOptions` first.
+    static let mappingSteps = 4
+    static func addMappings(_ session: SoundLibrarySession, _ start: LibraryEditSnapshot) async throws -> LibraryEditSnapshot {
+        var edit = start
+        func map(_ command: LibraryMappingCommand) async throws {
+            edit = try await session.edit(edit.handle, expectedGeneration: edit.generation, command: .mapping(path: [], command))
+        }
+        let gainA = edit.parts[0].id, gainB = edit.parts[1].id
         let amount = UUID(), awning = UUID(), off = UUID(), on = UUID()
         try await map(.create(.slider(id: amount, title: "Amount", initial: 0.5, waypoints: [0, 0.5, 1])))
         try await map(.create(.choice(id: awning, title: "Awning", options: [LibraryOption(id: off, title: "Off", position: 0),
@@ -89,7 +101,50 @@ public enum LibraryBackupCases {
         try await map(.connectOptions(id: UUID(), source: LibraryMappingSource(amount),
                                       target: .setting(part: gainA, parameter: "gainDb"), selector: awning))
         try await map(.connect(id: UUID(), source: LibraryMappingSource(amount), target: .setting(part: gainB, parameter: "gainDb")))
-        return (session, edit)
+        return edit
+    }
+
+    /// Raise, fall, raise again: each raise keeps its own copy of the file just before it, the save that
+    /// lowers the schema and the save after it keep none, and the first copy is left untouched.
+    /// The fall undoes the four mapping steps: undo restores the payload saved before them, whose
+    /// version was never promoted, while removing bindings one by one would leave the version at 4
+    /// (`LibraryPayload.replacing` keeps `canonicalVersion == 4`).
+    public static func fallThenRiseKeepsASecondCopy(_ directory: URL) async throws {
+        let url = directory.appendingPathComponent("library.json")
+        let custom = try await writeLowerLibrary(url)
+        let original = try Data(contentsOf: url)
+        let low = try schema(original)
+        var (session, edit) = try await stageRaise(url)
+        let first = try await session.checkpointEdit(edit.handle, expectedGeneration: edit.generation)
+        let high = try schema(Data(contentsOf: url))
+        try check(first.outcome == .committed && high > low, "precondition: first save raised the schema \(low) -> \(high)")
+        let copyA = copyURL(for: url, keeping: original, schema: low)
+        try check(try others(besides: url) == [copyA.lastPathComponent], "first raise keeps copy A")
+        let dateA = try modified(copyA)
+
+        for _ in 0..<mappingSteps { edit = try await session.undoEdit(edit.handle, expectedGeneration: edit.generation) }
+        let fall = try await session.checkpointEdit(edit.handle, expectedGeneration: edit.generation)
+        let fallenSchema = try schema(Data(contentsOf: url))
+        try check(fall.outcome == .committed && fallenSchema == low,
+                  "precondition: with the mappings undone the save falls back to schema \(low)")
+        try check(try others(besides: url) == [copyA.lastPathComponent], "a save that lowers the schema keeps no copy")
+
+        let renamed = try await session.renameDefinition(custom, name: "Fallen fixture")
+        let beforeRise = try Data(contentsOf: url)
+        let renamedSchema = try schema(beforeRise)
+        try check(renamed.outcome == .committed && renamedSchema == low, "precondition: a change after the fall commits at schema \(low)")
+        try check(try others(besides: url) == [copyA.lastPathComponent], "a save after the fall that does not raise keeps no copy")
+
+        edit = try await addMappings(session, try await session.inspectEdit(edit.handle))
+        let second = try await session.checkpointEdit(edit.handle, expectedGeneration: edit.generation)
+        let again = try schema(Data(contentsOf: url))
+        try check(second.outcome == .committed && again > low, "precondition: the mappings added again raise the schema \(low) -> \(again)")
+        let copyB = copyURL(for: url, keeping: beforeRise, schema: low)
+        try check(copyB.lastPathComponent != copyA.lastPathComponent, "precondition: the two raises start from different bytes")
+        try check(try others(besides: url) == [copyA.lastPathComponent, copyB.lastPathComponent].sorted(),
+                  "second raise keeps copy B beside copy A and nothing else")
+        try check(try Data(contentsOf: copyB) == beforeRise, "copy B is byte-identical to the file just before the second raise")
+        try check(try Data(contentsOf: copyA) == original && (try modified(copyA)) == dateA, "copy A is left untouched")
     }
 
     /// Raise: exactly one copy, named for the older schema, byte-identical to the file before the write.
