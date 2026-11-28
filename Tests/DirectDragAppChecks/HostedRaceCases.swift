@@ -729,12 +729,13 @@ fileprivate enum HostedEditorAct: String, CaseIterable {
         }
     }
     /// The sound on Safari for this act.
-    /// `.filters`: legacy mappings and no option-tab controls, which `.connectLegacy` and option edits require.
+    /// `.filters`: legacy mappings and no option-tab controls, which `.connectLegacy`, `.showAtTop` (it adds a legacy
+    /// mapping) and option edits require.
     /// `.linked`: a custom sound whose one piece is a reference to Everyday, so the act has a child site.
     var fixture: HostedEditorFixture {
         switch self {
         case .makeLocal, .makeLocalAndForward: return .linked
-        case .applyOption, .connectLegacy: return .filters
+        case .applyOption, .connectLegacy, .showAtTop: return .filters
         default: return .everyday
         }
     }
