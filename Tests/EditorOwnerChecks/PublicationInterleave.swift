@@ -1,6 +1,10 @@
 import Foundation
 import SoundModel
 import SessionStore
+#if SWIFT_PACKAGE
+@testable import tap_n_filter
+@testable import EditorCheckSupport
+#endif
 
 @MainActor func publicationOpeningRegression(_ directory:URL,mode:String)async throws {
             let f=try await Fixture(URL(fileURLWithPath:directory.path));_=try await f.publish()

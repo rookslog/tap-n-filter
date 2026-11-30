@@ -46,6 +46,11 @@ let package = Package(
         .testTarget(name: "SessionStoreTests", dependencies: ["SessionStoreCheckCore"], path: "Tests/SessionStoreTests"),
         .testTarget(name: "MappingOwnerTests", dependencies: ["SoundModel", "SessionStore"], path: "Tests/MappingOwnerChecks"),
         .testTarget(name: "ChoiceOptionTests", dependencies: ["SoundModel", "SessionStore", "EverydayMenu", "tap-n-filter"], path: "Tests/ChoiceOptionChecks"),
+        // Shared fixture for the editor check targets (a test target cannot depend on another test target).
+        .target(name: "EditorCheckSupport", dependencies: ["SoundModel", "SessionStore"], path: "Tests/EditorCheckSupport"),
+        .testTarget(name: "EditorOwnerTests", dependencies: ["tap-n-filter", "SoundModel", "SessionStore", "EditorCheckSupport"], path: "Tests/EditorOwnerChecks"),
+        .testTarget(name: "EditorPortTests", dependencies: ["tap-n-filter", "SoundModel", "SessionStore", "EditorCheckSupport"], path: "Tests/EditorPortChecks"),
+        .testTarget(name: "XYCreationTests", dependencies: ["SoundModel", "SessionStore", "PlaybackRenderBridge"], path: "Tests/XYCreationChecks"),
         .testTarget(name: "MenuPerformanceTests", dependencies: ["tap-n-filter", "SoundModel", "SessionStore"], path: "Tests/MenuPerformanceChecks"),
         .testTarget(name: "PerfHarnessTests", dependencies: ["tap-n-filter", "SoundModel", "SessionStore", "EverydayMenu"], path: "Tests/PerfHarnessChecks"),
         .testTarget(name: "DirectDragModelTests", dependencies: ["SoundModel", "PlaybackRenderBridge", "FixedRender"], path: "Tests/DirectDragModelChecks"),
