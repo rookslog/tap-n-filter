@@ -1,6 +1,10 @@
 import Foundation
 import SoundModel
 import SessionStore
+#if SWIFT_PACKAGE
+@testable import tap_n_filter
+@testable import EditorCheckSupport
+#endif
 
 @MainActor func portLateCases(_ root: URL) async throws {
     for mode in 0...2 {
@@ -59,7 +63,7 @@ import SessionStore
             commands.acknowledgeReport(id); commands.collectReports()
             try check(commands.reports.isEmpty && commands.adapter.publications[id] == nil, "A exact report acknowledged once \(mode)")
         }
-        let state = app.snapshot!
+        let state = app.presentation!
         lateScalar("settled-projection mode=\(mode)", snapshot: state, binding: iina)
         try requireLateIntent(state, binding: iina, label: "U49 post-acknowledgement projection \(mode)")
         try check(state.assignments.first { $0.id == iina.assignment }?.isEnabled == false && state.uses.first { $0.id == iina.use }?.positions[choice] == .scalar(1), "A newer exact app OFF/listening survives publication \(mode)")

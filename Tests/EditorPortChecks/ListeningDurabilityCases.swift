@@ -1,6 +1,10 @@
 import Foundation
 import SoundModel
 import SessionStore
+#if SWIFT_PACKAGE
+@testable import tap_n_filter
+@testable import EditorCheckSupport
+#endif
 
 private func isRefused(_ value: LibraryDraftDurability) -> Bool { if case .refused = value { return true }; return false }
 private func isUnknown(_ value: LibraryDraftDurability) -> Bool { if case .unresolved = value { return true }; return false }

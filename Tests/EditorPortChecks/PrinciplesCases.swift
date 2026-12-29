@@ -1,6 +1,10 @@
 import Foundation
 import SoundModel
 import SessionStore
+#if SWIFT_PACKAGE
+@testable import tap_n_filter
+@testable import EditorCheckSupport
+#endif
 
 @MainActor func principlesCases(_ root: URL) async throws {
     let f = try await Fixture(root); _ = try await f.publish(); let target = try await f.attach()

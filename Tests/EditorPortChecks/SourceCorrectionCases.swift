@@ -1,6 +1,10 @@
 import Foundation
 import SoundModel
 import SessionStore
+#if SWIFT_PACKAGE
+@testable import tap_n_filter
+@testable import EditorCheckSupport
+#endif
 
 @MainActor func sourceCorrectionCases(_ root: URL) async throws {
     let bundle = "test.player"
@@ -22,11 +26,11 @@ import SessionStore
         return TNFEditorAppIdentity(bundle: bundle, metadata: installed ? metadata(bundle, "Installed Player") : nil)
     }
     commands.refreshAppIdentities()
-    try check(Set(calls) == Set(app.snapshot!.assignments.map(\.target)) && commands.appName(safari.target) == "Missing App", "R3 one resolver projection covers exact assigned bundles")
-    let bindingBefore = app.snapshot!.assignments
+    try check(Set(calls) == Set(app.presentation!.assignments.map(\.target)) && commands.appName(safari.target) == "Missing App", "R3 one resolver projection covers exact assigned bundles")
+    let bindingBefore = app.presentation!.assignments
     installed = true; calls = []; commands.windowPresented = true; commands.receiveOwnerChange()
     try check(commands.appName(safari.target) == "Installed Player" && Set(calls) == Set(bindingBefore.map(\.target)), "R3 owner snapshot boundary rechecks previously missing app without a timer")
-    try check(app.snapshot!.assignments == bindingBefore, "R3 name resolution never replaces assignment/use")
+    try check(app.presentation!.assignments == bindingBefore, "R3 name resolution never replaces assignment/use")
     commands.focusedControl = address
     try check(commands.settingIsReached(sourceControls: [choice], path: []), "R1 current root control reaches its root setting")
     commands.focusedControl = LibraryControlAddress(path: [id(4801)], control: choice)

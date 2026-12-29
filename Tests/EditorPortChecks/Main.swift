@@ -1,48 +1,61 @@
 import Foundation
 import SoundModel
 import SessionStore
+#if SWIFT_PACKAGE
+@testable import tap_n_filter
+@testable import EditorCheckSupport
+#endif
 
-@main struct EditorPortChecks {
+#if !SWIFT_PACKAGE
+@main
+#endif
+struct EditorPortChecks {
     @MainActor static func main() async {
         do {
-            let directory = URL(fileURLWithPath: CommandLine.arguments[1])
-            switch CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "commands" {
-            case "ack": try await ackCases(directory)
-            case "ack-publication": try await ackPublicationCases(directory)
-            case "ack-held": try await ackHeldCases(directory)
-            case "listening-durability": try await listeningDurabilityCases(directory)
-            case "source-corrections": try await sourceCorrectionCases(directory)
-            case "principles": try await principlesCases(directory)
-            case "durability-owner": try await durabilityOwnerCases(directory)
-            case "slow-gesture-read": try await slowGestureReadCase(directory)
-            case "durability": try await durabilityProjectionCases(directory)
-            case "terminal": try await terminalReceiptCases(directory)
-            case "axes": try axisCases()
-            case "commands": try await portCommands(directory)
-            case "lifecycle": try await portLifecycle(directory)
-            case "late": try await portLateCases(directory)
-            case "late-acknowledgement": try await lateAcknowledgementCases(directory)
-            case "late-product-caller":
-                try await lateProductCallerCases(directory.appendingPathComponent("make-own"))
-                try await lateDefinitionCallerCase(directory.appendingPathComponent("new-definition"))
-            case "gestures": try await portGestureCases(directory)
-            case "lifetime": try await portLifetimeCases(directory)
-            case "autosave-timing": try await autosaveTimingCases(directory)
-            case "autosave-gesture": try await autosaveGesture(directory)
-            case "autosave-issued": try await autosaveIssued(directory)
-            case "autosave-cancel": try await autosaveIgnoringCancellation(directory)
-            case "autosave-new": try await autosaveNewMutationCases(directory)
-            case "timer": try await portLifetimeTimer(directory)
-            case "done-boundary": try await portDoneBoundary(directory)
-            case "owner-history": try await ownerHistoryCases(directory)
-            case "owner-projection": try await ownerProjectionCases(directory)
-            case "owner-adapter": try await ownerAdapterCases(directory)
-            case "owner-ports": try await ownerPortCases(directory)
-            case "owner-publication": try await ownerPublicationCases(directory)
-            default: throw Failure(message: "unknown group")
-            }
-            print("PASS actual editor view-command router complete")
+            try await run(URL(fileURLWithPath: CommandLine.arguments[1]),
+                          group: CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "commands")
         } catch { print("FAIL \(error)"); exit(1) }
+    }
+    @MainActor static func run(_ root: URL, group: String) async throws {
+        switch group {
+        case "ack": try await ackCases(root)
+        case "ack-publication": try await ackPublicationCases(root)
+        case "ack-held": try await ackHeldCases(root)
+        case "listening-durability": try await listeningDurabilityCases(root)
+        case "source-corrections": try await sourceCorrectionCases(root)
+        case "principles": try await principlesCases(root)
+        case "durability-owner": try await durabilityOwnerCases(root)
+        case "slow-gesture-read": try await slowGestureReadCase(root)
+        case "durability": try await durabilityProjectionCases(root)
+        case "terminal": try await terminalReceiptCases(root)
+        case "axes": try axisCases()
+        case "commands": try await portCommands(root)
+        case "lifecycle": try await portLifecycle(root)
+        case "late": try await portLateCases(root)
+        case "late-acknowledgement": try await lateAcknowledgementCases(root)
+        case "late-product-caller":
+            try await lateProductCallerCases(root.appendingPathComponent("make-own"))
+            try await lateDefinitionCallerCase(root.appendingPathComponent("new-definition"))
+        case "gestures": try await portGestureCases(root)
+        case "lifetime": try await portLifetimeCases(root)
+        case "autosave-timing": try await autosaveTimingCases(root)
+        case "autosave-gesture": try await autosaveGesture(root)
+        case "autosave-issued": try await autosaveIssued(root)
+        case "autosave-cancel": try await autosaveIgnoringCancellation(root)
+        case "autosave-new": try await autosaveNewMutationCases(root)
+        case "timer": try await portLifetimeTimer(root)
+        case "done-boundary": try await portDoneBoundary(root)
+        // The owner groups run in their own SwiftPM test target.
+        #if !SWIFT_PACKAGE
+        case "owner-history": try await ownerHistoryCases(root)
+        case "owner-projection": try await ownerProjectionCases(root)
+        case "owner-adapter": try await ownerAdapterCases(root)
+        case "owner-ports": try await ownerPortCases(root)
+        case "owner-publication": try await ownerPublicationCases(root)
+        #endif
+        default: throw Failure(message: "unknown group")
+        }
+        print("PASS actual editor view-command router complete")
     }
 }
 

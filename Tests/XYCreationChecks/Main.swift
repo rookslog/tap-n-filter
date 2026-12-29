@@ -3,10 +3,18 @@ import SoundModel
 import SessionStore
 import PlaybackRenderBridge
 
-@main struct XYCreationChecks {
+#if !SWIFT_PACKAGE
+@main
+#endif
+struct XYCreationChecks {
     @MainActor static func main() async {
         do {
-            let log = try Log(URL(fileURLWithPath:CommandLine.arguments[1]))
+            try await run(URL(fileURLWithPath:CommandLine.arguments[1]))
+        } catch {print("XY CHECK FAILURE \(error)");exit(1)}
+    }
+    @MainActor static func run(_ directory: URL) async throws {
+        do {
+            let log = try Log(directory)
             let h = try await Harness(log,"Public XY independent axes")
             let part = try await h.add("gain"), pad = fid(41,1)
             try await h.base(part,"gainDb",0.5)
@@ -52,7 +60,8 @@ import PlaybackRenderBridge
             try log.require(state.uses.first{$0.target==safari}?.positions[pad] == .xy(0.1,0.9) && state.uses.first{$0.target==iina}?.positions[pad] == .xy(0.8,0.2),"XY independent exact saved app positions")
             let result:[String:Any] = ["passed":log.rows.filter{($0["ok"] as? Bool)==true}.count,"failed":log.rows.filter{($0["ok"] as? Bool)==false}.count]
             try JSONSerialization.data(withJSONObject:result,options:[.prettyPrinted,.sortedKeys]).write(to:log.directory.appendingPathComponent("RESULT.json"))
-            print("XY RESULT \(result)");if log.rows.contains(where:{($0["ok"] as? Bool)==false}){exit(1)}
-        } catch {print("XY CHECK FAILURE \(error)");exit(1)}
+            print("XY RESULT \(result)")
+            if let failed = log.rows.first(where:{($0["ok"] as? Bool)==false}) {throw CheckFailure(message:"\(failed["check"] ?? "unnamed check") failed")}
+        }
     }
 }
