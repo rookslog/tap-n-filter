@@ -242,6 +242,8 @@ final class LibraryListeningCoordinator {
     private var editorCompletions = 0
     /// Calls of `refresh` begun and not finished, whoever made them. M3 waits for these (R2-3).
     private var refreshesInFlight = 0
+    /// `playbackDidChange` tasks begun and not finished. Read only by `quiescent()`.
+    private var playbackChanges = 0
     private var parameterGesture: LibraryParameterGesture?
     var perfParameterEvaluated: ((Double, LibraryPosition) -> Void)?
     var perfParameterDocumentCommit: ((LibraryLiveMutation) -> Void)?
@@ -256,7 +258,7 @@ final class LibraryListeningCoordinator {
         while true {
             await liveTail?.value; await structuralTail?.value; await refreshTask?.value
             _ = await parameterCommit?.result    // P2 (round 3): a drag's ordered commit is pending work too
-            if refreshTask == nil && parameterCommit == nil && editorReaders == 0 && editorCompletions == 0 && refreshesInFlight == 0 && !refreshWanted && (liveTail?.isFinished ?? true)
+            if refreshTask == nil && parameterCommit == nil && editorReaders == 0 && editorCompletions == 0 && refreshesInFlight == 0 && !refreshWanted && playbackChanges == 0 && (liveTail?.isFinished ?? true)
                 && (structuralTail?.isFinished ?? true) { return }
             await Task.yield()
         }
@@ -722,7 +724,9 @@ final class LibraryListeningCoordinator {
         case .sourceOrFormat: invalidate(.realBarrier)
         case .lane: invalidate(.laneChange)
         }
+        playbackChanges += 1
         Task { @MainActor in
+            defer { playbackChanges -= 1 }
             await joinLive()
             do { if let session { try await commitParameter(session) } }
             catch { emit(.readFailure(String(describing: error))) }

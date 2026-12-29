@@ -15,9 +15,16 @@ final class LibraryAppSession {
     private(set) var presentationGeneration: UInt64?
     private(set) var roster = LibraryRosterRequests()
     private(set) var startup: LibraryConsumerStartup = .starting
-    var problem: String? { readProblem ?? operationProblem }
+    /// Read problem first, then the startup/editor problem, then the save problem, then the apply problem (A-E1 writers kept apart).
+    var problem: String? { readProblem ?? startupEditorProblem ?? saveProblem ?? applyProblem }
     private var readProblem: String?
-    private var operationProblem: String?
+    /// Startup and editor failures: never cleared (neither is reachable in a normal launch).
+    private var startupEditorProblem: String?
+    /// A command or checkpoint result that was not accepted. Cleared by the next accepted command result or accepted reconciliation.
+    private var saveProblem: String?
+    /// A slider, power or compare command that threw. Cleared by the next live command that succeeds and when the alert showing it is dismissed.
+    private var applyProblem: String?
+    private var shownApplyProblem: String?
     private(set) var acceptedCreation: (command: UUID, commit: UUID, reference: LibraryReference)?
     var editor: LibraryEditorAdapter { coordinator.editor }
     private let changed: () -> Void
@@ -42,7 +49,15 @@ final class LibraryAppSession {
     /// Reads `actionInFlight` only while M1 is armed (R2-4); unarmed it is a constant nil and nothing is loaded.
     private var armedAction: EverydayMenuAction? { admissionDecided == nil ? nil : actionInFlight }
     /// M3: the coordinator's quiescence plus the issued gesture save.
-    func quiescent() async { _ = await gestureSave?.value; await coordinator.quiescent() }
+    func quiescent() async {
+        while true {
+            _ = await gestureSave?.value
+            _ = await failureSave?.value
+            await coordinator.quiescent()
+            if followUps == 0 && !editor.hasPendingDisplay { return }
+            await Task.yield()
+        }
+    }
     func perfRefresh(_ menu: EverydayMenu, apps: [SourceAppInfo]) {
         guard let presentation, let menuData else { return }
         menu.update(data: menuData, positionContext: coordinator.positionContext, pendingApps: [], apps: apps, comparing: presentation.compareOriginal,
@@ -50,6 +65,10 @@ final class LibraryAppSession {
     }
     private let checkpointDelay: @Sendable () async throws -> Void
     private var debounce: Task<Void, Never>?
+    /// Follow-up tasks begun and not finished. Read only by `quiescent()`.
+    private var followUps = 0
+    /// The save issued when a failed apply ends a drag. Read only by `quiescent()`.
+    private var failureSave: Task<LibraryConsumerCommandResult, Never>?
     private var gesturing = false
     private var saveEpoch: UInt64 = 0
     private(set) var gestureSave: Task<LibraryConsumerCommandResult, Never>?
@@ -81,7 +100,8 @@ final class LibraryAppSession {
         presentation = next; menuData = data
         return true
     }
-    private func receive(_ event: LibraryConsumerEvent) {
+    /// Internal so tests can deliver coordinator events directly.
+    func receive(_ event: LibraryConsumerEvent) {
         if let receipt = event.rosterReceipt { roster.receive(receipt) }
         switch event {
         case .positionContext(let context):
@@ -99,16 +119,18 @@ final class LibraryAppSession {
             startup = status
             switch status {
             case .starting, .existing, .fresh, .migrated: break
-            default: operationProblem = String(describing: status)
+            default: startupEditorProblem = String(describing: status)
             }
         case .command(let result):
             switch result.outcome {
-            case .accepted: break
-            default: operationProblem = "The change could not be saved. \(result.outcome)"
+            case .accepted: saveProblem = nil
+            default: saveProblem = "The change could not be saved. \(result.outcome)"
             }
+        case .reconciliation(let result):
+            if case .accepted = result { saveProblem = nil }
         case .editorMutation: scheduleSave()
         case .editor(let state):
-            if let failure = state.failure { operationProblem = failure }
+            if let failure = state.failure { startupEditorProblem = failure }
         case .creationAccepted(let command, let commit, let reference):
             acceptedCreation = (command, commit, reference)
         case .readFailure(let reason):
@@ -207,15 +229,20 @@ final class LibraryAppSession {
             let task = try coordinator.submitSliderMove(address, expected: binding, to: position,
                 optionGesture: option, menuIdentity: identity, expectedEpoch: deliveryEpoch, gestureIdentity: gestureIdentity)
             let epoch = saveEpoch
+            followUps += 1
             Task {
+                defer { followUps -= 1 }
                 do {
                     switch try await task.value {
-                    case .coalesced, .live: break
+                    case .coalesced: break
+                    case .live: applyDidSucceed()
                     case .delivered(let result), .fenced(let result):
                         perfMutationCompleted?(result)
+                        applyDidSucceed()
                         if !gesturing && epoch == saveEpoch { scheduleSave() }
                     case .executed(let result):
                         perfMutationCompleted?(result)
+                        applyDidSucceed()
                         coordinator.requestRefresh(mode: .positions)
                         if !gesturing && epoch == saveEpoch { scheduleSave() }
                     }
@@ -229,10 +256,13 @@ final class LibraryAppSession {
         do {
             let task = try action(coordinator)
             let epoch = saveEpoch
+            followUps += 1
             Task {
+                defer { followUps -= 1 }
                 do {
                     let result = try await task.value
                     perfMutationCompleted?(result)
+                    applyDidSucceed()
                     coordinator.requestRefresh(mode: positionOnly ? .positions : .activation)
                     if save && !gesturing && epoch == saveEpoch { scheduleSave() }
                 }
@@ -241,15 +271,37 @@ final class LibraryAppSession {
         } catch { perfMutationFailed?(); record(error, action: received) }
     }
     /// A-E1: a failed apply shows the problem once and ends the drag, saving the earlier values.
-    private func record(_ error: Error, action: EverydayMenuAction? = nil) {
+    func record(_ error: Error, action: EverydayMenuAction? = nil) {
         guard coordinator.lifecycle != .closed else { return }
-        operationProblem = "The change could not be saved. \(error)"; changed()
+        applyProblem = "The change could not be saved. \(error)"; changed()
         if let action { admissionDecided?(action, .failed) }
         coordinator.invalidate(.failedApply)
-        if gesturing { gesturing = false; _ = flushSave() }
+        if gesturing { gesturing = false; failureSave = flushSave() }
+    }
+    /// A live command succeeded: an earlier apply problem no longer describes the menu.
+    func applyDidSucceed() {
+        guard applyProblem != nil else { return }
+        applyProblem = nil; changed()
+    }
+    /// The text the problem alert is about to show. Remembers when that text is the apply problem, so dismissal can clear it.
+    func presentProblem() -> String? {
+        shownApplyProblem = readProblem == nil && startupEditorProblem == nil && saveProblem == nil ? applyProblem : nil
+        return problem
+    }
+    /// The alert from `presentProblem()` was dismissed: an apply problem the person has seen is cleared.
+    func problemDismissed() {
+        defer { shownApplyProblem = nil }
+        guard let shown = shownApplyProblem, applyProblem == shown else { return }
+        applyProblem = nil; changed()
     }
     private func observe(_ task: Task<LibraryConsumerCommandResult, Never>) {
-        Task { _ = await task.value; coordinator.requestRefresh(); editor.requestDisplay() }
+        followUps += 1
+        Task {
+            defer { followUps -= 1 }
+            _ = await task.value
+            coordinator.requestRefresh()
+            editor.requestDisplay()
+        }
     }
     @discardableResult
     func createEmpty(name: String) -> Task<LibraryConsumerCommandResult, Never> {
@@ -279,7 +331,11 @@ final class LibraryAppSession {
     @discardableResult func menuOpened() -> Task<Void, Never> {
         coordinator.invalidate(.menuOpened)
         if gesturing { gesturing = false; gestureSave = flushSave() }
-        return Task { await coordinator.onMenuOpen() }
+        followUps += 1
+        return Task {
+            defer { followUps -= 1 }
+            await coordinator.onMenuOpen()
+        }
     }
     func cancelPendingSave() {
         debounce?.cancel(); debounce = nil
@@ -287,7 +343,9 @@ final class LibraryAppSession {
     func scheduleSave() {
         cancelPendingSave()
         guard coordinator.lifecycle == .running, !gesturing else { return }
+        followUps += 1
         debounce = Task {
+            defer { followUps -= 1 }
             do { try await checkpointDelay() } catch { return }
             guard !Task.isCancelled else { return }
             // Only the unissued sleep is cancellable. The issued coordinator write has its own tail.
@@ -303,7 +361,12 @@ final class LibraryAppSession {
         saveEpoch &+= 1
         guard coordinator.lifecycle == .running else { return nil }
         let task = coordinator.submitGestureCheckpoint()
-        Task { _ = await task.value; editor.requestDisplay() }
+        followUps += 1
+        Task {
+            defer { followUps -= 1 }
+            _ = await task.value
+            editor.requestDisplay()
+        }
         return task
     }
     func beginDrain() {
@@ -312,10 +375,23 @@ final class LibraryAppSession {
         debounce?.cancel(); debounce = nil
         _ = coordinator.beginDrain()
     }
+    /// A drain result that needs the person's decision. `startupUnavailable`: startup never opened a session, so there is nothing to save.
+    static func drainNeedsDecision(_ result: LibraryDrainResult) -> Bool {
+        switch result {
+        case .saved, .startupUnavailable: return false
+        default: return true
+        }
+    }
     func finishDrain(_ mode: LibraryDrainMode) async -> LibraryDrainResult { await coordinator.finishDrain(mode) }
     @discardableResult func cancelDrain() -> Bool {
         let cancelled = coordinator.cancelDrain()
-        if cancelled { Task { await coordinator.refresh() } }
+        if cancelled {
+            followUps += 1
+            Task {
+                defer { followUps -= 1 }
+                await coordinator.refresh()
+            }
+        }
         return cancelled
     }
     func close() { debounce?.cancel(); debounce = nil; coordinator.closePublications() }
