@@ -487,6 +487,8 @@ final class LibraryEditorAdapter {
         requestDisplay()
     }
     func displaySettled() async { await displayTask?.value }
+    /// Read only by `LibraryAppSession.quiescent()`.
+    var hasPendingDisplay: Bool { displayTask != nil }
     func requestDisplay() {
         displayWanted = true
         guard displayTask == nil, let coordinator else { return }
