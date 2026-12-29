@@ -49,7 +49,15 @@ final class LibraryAppSession {
     /// Reads `actionInFlight` only while M1 is armed (R2-4); unarmed it is a constant nil and nothing is loaded.
     private var armedAction: EverydayMenuAction? { admissionDecided == nil ? nil : actionInFlight }
     /// M3: the coordinator's quiescence plus the issued gesture save.
-    func quiescent() async { _ = await gestureSave?.value; await coordinator.quiescent() }
+    func quiescent() async {
+        while true {
+            _ = await gestureSave?.value
+            _ = await failureSave?.value
+            await coordinator.quiescent()
+            if followUps == 0 && !editor.hasPendingDisplay { return }
+            await Task.yield()
+        }
+    }
     func perfRefresh(_ menu: EverydayMenu, apps: [SourceAppInfo]) {
         guard let presentation, let menuData else { return }
         menu.update(data: menuData, positionContext: coordinator.positionContext, pendingApps: [], apps: apps, comparing: presentation.compareOriginal,
@@ -57,6 +65,10 @@ final class LibraryAppSession {
     }
     private let checkpointDelay: @Sendable () async throws -> Void
     private var debounce: Task<Void, Never>?
+    /// Follow-up tasks begun and not finished. Read only by `quiescent()`.
+    private var followUps = 0
+    /// The save issued when a failed apply ends a drag. Read only by `quiescent()`.
+    private var failureSave: Task<LibraryConsumerCommandResult, Never>?
     private var gesturing = false
     private var saveEpoch: UInt64 = 0
     private(set) var gestureSave: Task<LibraryConsumerCommandResult, Never>?
@@ -217,7 +229,9 @@ final class LibraryAppSession {
             let task = try coordinator.submitSliderMove(address, expected: binding, to: position,
                 optionGesture: option, menuIdentity: identity, expectedEpoch: deliveryEpoch, gestureIdentity: gestureIdentity)
             let epoch = saveEpoch
+            followUps += 1
             Task {
+                defer { followUps -= 1 }
                 do {
                     switch try await task.value {
                     case .coalesced: break
@@ -242,7 +256,9 @@ final class LibraryAppSession {
         do {
             let task = try action(coordinator)
             let epoch = saveEpoch
+            followUps += 1
             Task {
+                defer { followUps -= 1 }
                 do {
                     let result = try await task.value
                     perfMutationCompleted?(result)
@@ -260,7 +276,7 @@ final class LibraryAppSession {
         applyProblem = "The change could not be saved. \(error)"; changed()
         if let action { admissionDecided?(action, .failed) }
         coordinator.invalidate(.failedApply)
-        if gesturing { gesturing = false; _ = flushSave() }
+        if gesturing { gesturing = false; failureSave = flushSave() }
     }
     /// A live command succeeded: an earlier apply problem no longer describes the menu.
     func applyDidSucceed() {
@@ -279,7 +295,13 @@ final class LibraryAppSession {
         applyProblem = nil; changed()
     }
     private func observe(_ task: Task<LibraryConsumerCommandResult, Never>) {
-        Task { _ = await task.value; coordinator.requestRefresh(); editor.requestDisplay() }
+        followUps += 1
+        Task {
+            defer { followUps -= 1 }
+            _ = await task.value
+            coordinator.requestRefresh()
+            editor.requestDisplay()
+        }
     }
     @discardableResult
     func createEmpty(name: String) -> Task<LibraryConsumerCommandResult, Never> {
@@ -309,7 +331,11 @@ final class LibraryAppSession {
     @discardableResult func menuOpened() -> Task<Void, Never> {
         coordinator.invalidate(.menuOpened)
         if gesturing { gesturing = false; gestureSave = flushSave() }
-        return Task { await coordinator.onMenuOpen() }
+        followUps += 1
+        return Task {
+            defer { followUps -= 1 }
+            await coordinator.onMenuOpen()
+        }
     }
     func cancelPendingSave() {
         debounce?.cancel(); debounce = nil
@@ -317,7 +343,9 @@ final class LibraryAppSession {
     func scheduleSave() {
         cancelPendingSave()
         guard coordinator.lifecycle == .running, !gesturing else { return }
+        followUps += 1
         debounce = Task {
+            defer { followUps -= 1 }
             do { try await checkpointDelay() } catch { return }
             guard !Task.isCancelled else { return }
             // Only the unissued sleep is cancellable. The issued coordinator write has its own tail.
@@ -333,7 +361,12 @@ final class LibraryAppSession {
         saveEpoch &+= 1
         guard coordinator.lifecycle == .running else { return nil }
         let task = coordinator.submitGestureCheckpoint()
-        Task { _ = await task.value; editor.requestDisplay() }
+        followUps += 1
+        Task {
+            defer { followUps -= 1 }
+            _ = await task.value
+            editor.requestDisplay()
+        }
         return task
     }
     func beginDrain() {
@@ -352,7 +385,13 @@ final class LibraryAppSession {
     func finishDrain(_ mode: LibraryDrainMode) async -> LibraryDrainResult { await coordinator.finishDrain(mode) }
     @discardableResult func cancelDrain() -> Bool {
         let cancelled = coordinator.cancelDrain()
-        if cancelled { Task { await coordinator.refresh() } }
+        if cancelled {
+            followUps += 1
+            Task {
+                defer { followUps -= 1 }
+                await coordinator.refresh()
+            }
+        }
         return cancelled
     }
     func close() { debounce?.cancel(); debounce = nil; coordinator.closePublications() }
