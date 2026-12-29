@@ -134,7 +134,8 @@ final class LibraryEditorAdapter {
         guard textBytes <= 8192 else { throw LibraryEditorAdmissionError.oversized }
         guard queued < (barrier ? 264 : 256) else { throw LibraryEditorAdmissionError.capacity }
     }
-    private func queue(_ selected: Context?, barrier: Bool, opensEdit: Bool = false, gesture: UUID? = nil, reporting: Bool = false,
+    /// `barrier` is the capacity class. `realBarrier` is the A-SEM barrier: it retires a held menu drag and makes every shown card stale.
+    private func queue(_ selected: Context?, barrier: Bool, realBarrier: Bool = false, gesture: UUID? = nil, reporting: Bool = false,
         operation: @escaping @MainActor @Sendable (SoundLibrarySession) async throws -> LibraryEditorOutcome) throws -> LibraryEditorReceipt {
         try capacity(barrier: barrier)
         guard let coordinator else { throw LibraryEditorAdmissionError.unavailable }
@@ -145,7 +146,7 @@ final class LibraryEditorAdapter {
         let handle = selected?.snapshot?.handle
         let task: Task<LibraryEditorOutcome, Error>
         do {
-            task = try coordinator.enqueueMutation(realBarrier: opensEdit) { [self] session in
+            task = try coordinator.enqueueMutation(realBarrier: realBarrier) { [self] session in
                 defer { queued -= 1 }
                 do {
                     let result = try await operation(session)
@@ -270,7 +271,8 @@ final class LibraryEditorAdapter {
         let selected = try check(request.token)
         guard isCurrent(request), preview.handle == request.token.handle, preview.generation == request.generation else { throw LibraryEditorAdmissionError.staleSelection }
         guard selected.plannedGesture == nil else { throw LibraryEditorAdmissionError.gestureMismatch }
-        return try queue(selected, barrier: true, reporting: true) { .reported(try await $0.applyOptionEdit(preview)) }
+        // An option change alters which option a card position means.
+        return try queue(selected, barrier: true, realBarrier: true, reporting: true) { .reported(try await $0.applyOptionEdit(preview)) }
     }
     func previewUpdate(_ token: LibraryEditorToken, places: [LibraryUpdatePlace], replacements: [LibraryOptionReplacement] = []) throws -> LibraryEditorQuery<LibraryUpdatePreview> {
         try capacity(barrier: false, textBytes: places.count * 32 + replacements.count * 48)
@@ -365,12 +367,40 @@ final class LibraryEditorAdapter {
         guard let coordinator else { throw LibraryEditorAdmissionError.unavailable }
         let old = context, next = Context(target)
         context = next
-        let receipt = try queue(next, barrier: true, opensEdit: true) { [self] session in
+        let receipt = try queue(next, barrier: true, realBarrier: true) { [self] session in
             try await close(old, session: session)
             return .model(try await session.beginEdit(target, admission: RenderAssignmentMapper.admitParts))
         }
         if old != nil { _ = coordinator.submitCheckpoint() }
         return receipt
+    }
+    // MARK: A-SEM classification
+    // These switches are exhaustive on purpose: a new command must be classified here before it compiles.
+    // A command is a real barrier when it can change which control or option a card position means.
+    // A value change or an edit to an existing curve is not (A-K0): a held drag continues through it.
+
+    /// Whether an edit command is a real barrier.
+    private static func changesCardMeaning(_ command: LibraryEditCommand) -> Bool {
+        switch command {
+        case .mapping(_, let mapping): return changesCardMeaning(mapping)
+        case .addPart, .removePart, .reorderParts, .showAtTop: return true
+        case .setPhysical, .moveControl, .bypassPart: return false
+        }
+    }
+    /// Whether a mapping command is a real barrier.
+    private static func changesCardMeaning(_ mapping: LibraryMappingCommand) -> Bool {
+        switch mapping {
+        case .create, .connect, .removeBinding, .removeControl, .differentForOptions, .sameForAll, .makeLocal,
+             .connectLegacy, .connectOptions, .choiceOptions, .repair, .makeLocalAndForward: return true
+        case .lane, .point, .insertPoint, .stretch, .settingBase, .sourceValue, .rename: return false
+        }
+    }
+    /// Whether an editor barrier is a real barrier. A gesture begin, end or cancel is only ordering; history and discard change structure.
+    private static func changesCardMeaning(_ barrier: Barrier) -> Bool {
+        switch barrier {
+        case .begin, .end, .cancel: return false
+        case .undo, .redo, .discard: return true
+        }
     }
     @discardableResult
     func submit(_ token: LibraryEditorToken, command: LibraryEditCommand, gesture: UUID? = nil) throws -> LibraryEditorReceipt {
@@ -386,7 +416,7 @@ final class LibraryEditorAdapter {
         default: bytes = 16
         }
         try capacity(barrier: false, textBytes: bytes)
-        return try queue(selected, barrier: false, gesture: gesture) { session in
+        return try queue(selected, barrier: false, realBarrier: Self.changesCardMeaning(command), gesture: gesture) { session in
             guard selected.invalidReason == nil else { throw LibraryError.staleEdit }
             if let gesture, selected.stoppedGesture == gesture { throw LibraryError.staleEdit }
             guard let before = selected.snapshot else { throw LibraryError.staleEdit }
@@ -411,7 +441,7 @@ final class LibraryEditorAdapter {
         }
         let reporting: Bool
         switch barrier { case .undo, .redo: reporting = true; default: reporting = false }
-        return try queue(selected, barrier: true, gesture: gesture, reporting: reporting) { session in
+        return try queue(selected, barrier: true, realBarrier: Self.changesCardMeaning(barrier), gesture: gesture, reporting: reporting) { session in
             guard let before = selected.snapshot else { throw LibraryError.staleEdit }
             let result: LibraryEditSnapshot
             switch barrier {
